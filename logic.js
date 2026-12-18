@@ -50,13 +50,16 @@ export function classify(f, model) {
   return idx[0];
 }
 
-// 由每格的樣本算中心與各特徵的權重（類內標準差的倒數）
+// 由每格的樣本算中心與各特徵的權重。
+// 只用類內標準差當權重時，校正那 1 秒剛好很穩的特徵會被過度信任，之後一飄就主導判斷；
+// 所以加上「格與格之間距離的一半」當下限：一個特徵最多被信任到半格的精度。
 export function train(samples) {
   const dim = samples[0][0].length, mean = a => a.reduce((s, v) => s + v, 0) / a.length;
   const centers = samples.map(ss => [...Array(dim).keys()].map(i => mean(ss.map(s => s[i]))));
   const scale = [...Array(dim).keys()].map(i => {
-    const v = mean(samples.flatMap((ss, z) => ss.map(s => (s[i] - centers[z][i]) ** 2)));
-    return 1 / (Math.sqrt(v) + 1e-3);
+    const within = mean(samples.flatMap((ss, z) => ss.map(s => (s[i] - centers[z][i]) ** 2)));
+    const c = centers.map(x => x[i]), between = mean(c.map(v => (v - mean(c)) ** 2));
+    return 1 / (Math.sqrt(within + between / 4) + 1e-3);
   });
   return { centers, scale };
 }

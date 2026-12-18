@@ -27,4 +27,9 @@ const m = train([[[0, 0], [0.1, 0]], [[1, 1], [1.1, 1]]]);
 assert.strictEqual(classify([0.05, 0], m), 0);
 assert.strictEqual(classify([1, 1.05], m), 1);
 assert.strictEqual(classify([0.55, 0.5], m), -1);              // 正中間＝不確定
+
+// 校正時某特徵剛好幾乎不抖（B），使用時一飄就不能壓過明確的特徵（A 明顯在第 0 格）
+const jitter = (a, sa, b, sb) => [-1, 1, -1, 1, 0, 0].map((k, i) => [a + k * sa * (i % 3 ? 1 : 0.5), b + k * sb]);
+const m2 = train([jitter(0, 0.05, 0, 0.001), jitter(1, 0.05, 0.5, 0.001)]);
+assert.strictEqual(classify([0.1, 0.3], m2), 0);
 console.log('ok');

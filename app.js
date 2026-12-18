@@ -134,13 +134,14 @@ async function readFace() {
   const b = Object.fromEntries(r.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
   const L = r.faceLandmarks[0];
   const rel = (iris, a, c, t, d) => [(L[iris].x - L[a].x) / (L[c].x - L[a].x), (L[iris].y - L[t].y) / ((L[d].y - L[t].y) || 1e-3)];
+  // 不放鼻子／臉在畫面中的位置：手機或頭稍微一動就變很多，會蓋過眼睛的訊號（曾造成一直選到左上角）
   const f = [
     b.eyeLookOutLeft - b.eyeLookInLeft, b.eyeLookUpLeft - b.eyeLookDownLeft,
     b.eyeLookInRight - b.eyeLookOutRight, b.eyeLookUpRight - b.eyeLookDownRight,
-    ...rel(468, 33, 133, 159, 145), ...rel(473, 362, 263, 386, 374), L[1].x, L[1].y,
+    ...rel(468, 33, 133, 159, 145), ...rel(473, 362, 263, 386, 374),
   ];
   ema = ema ? ema.map((v, i) => v * 0.7 + f[i] * 0.3) : f;
-  return { f: ema, blink: (b.eyeBlinkLeft + b.eyeBlinkRight) / 2 };
+  return { raw: f, f: ema, blink: (b.eyeBlinkLeft + b.eyeBlinkRight) / 2 };
 }
 const frame = () => new Promise(r => requestAnimationFrame(r));
 
@@ -159,14 +160,14 @@ async function calibrate() {
       await frame();
       const s = await readFace();
       $('status').textContent = s ? '看到臉 ✓' : '找不到臉';
-      if (s && el > 900) { ss.push(s.f); bb.push(s.blink); }
+      if (s && el > 900) { ss.push(s.raw); bb.push(s.blink); } // 用未平滑的值，避免上一格的殘影混進來
     }
     if (ss.length < 3) { alertOver('看不到臉（鏡頭小視窗是紅框）。\n請讓整張臉在鏡頭裡、光線亮一點，再點畫面關閉、按「設定」重新校正'); return null; }
     samples.push(ss); blinks.push(bb.reduce((a, v) => a + v, 0) / bb.length);
   }
   const model = train(samples);
   model.blinkThr = Math.min(0.92, Math.max(...blinks) + 0.25); // 往下看時眼皮也會垂，閉眼門檻要高於校正時最大值
-  store.set('model.' + cfg.grid, model);
+  store.set('model2.' + cfg.grid, model);
   return model;
 }
 function alertOver(msg) { $('over').hidden = false; $('over').textContent = msg; $('status').textContent = '有問題'; }
@@ -180,7 +181,7 @@ async function runEye(useSaved) {
 async function eyeLoop(id, useSaved) {
   await startCamera();
   try { await navigator.wakeLock?.request('screen'); } catch {}
-  const model = (useSaved && store.get('model.' + cfg.grid)) || await calibrate();
+  const model = (useSaved && store.get('model2.' + cfg.grid)) || await calibrate();
   if (!model || id !== running) return;
   paused = false; $('over').hidden = true; $('status').textContent = '使用中';
   stack = []; render();
@@ -218,11 +219,11 @@ $('grid').addEventListener('click', e => { const i = zoneAt(e); if (i >= 0 && ru
 const dlg = $('settings');
 function openSettings() {
   $('gridSel').value = cfg.grid; $('dwell').value = cfg.dwell; $('dwellVal').textContent = cfg.dwell; $('phrases').value = cfg.phrases;
-  $('goSaved').disabled = !store.get('model.' + cfg.grid);
+  $('goSaved').disabled = !store.get('model2.' + cfg.grid);
   dlg.showModal();
 }
 $('dwell').oninput = e => { $('dwellVal').textContent = e.target.value; };
-$('gridSel').onchange = e => { $('goSaved').disabled = !store.get('model.' + e.target.value); };
+$('gridSel').onchange = e => { $('goSaved').disabled = !store.get('model2.' + e.target.value); };
 function applySettings() {
   cfg.grid = $('gridSel').value; cfg.dwell = +$('dwell').value; cfg.phrases = $('phrases').value || DEFAULT_PHRASES;
   store.set('cfg', cfg);
