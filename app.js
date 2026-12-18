@@ -1,5 +1,8 @@
 import { zhuyinNext, candidates, layout, classify, train } from './logic.js';
 
+// LINE 內建瀏覽器不能用鏡頭：加這個參數 LINE 會改用手機預設瀏覽器開
+if (/ Line\//i.test(navigator.userAgent) && !location.search.includes('openExternalBrowser')) location.replace(location.pathname + '?openExternalBrowser=1');
+
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const DEFAULT_PHRASES = '是\n不是\n我會痛\n幫我翻身\n太熱了\n太冷了\n我好累\n我很好\n不要擔心\n我想回家\n我想你們\n謝謝\n我愛你';
@@ -95,27 +98,39 @@ function setPaused(v) {
 $('over').onclick = () => setPaused(false);
 
 // ---- 眼動 ----
-let landmarker, video = $('cam');
+let landmarker, makeCPU, video = $('cam');
 async function startCamera() {
-  $('status').textContent = '載入中…';
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
-  video.srcObject = stream;
-  await video.play();
+  $('status').textContent = '開鏡頭…';
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器不能用鏡頭，請改用 Safari 或 Chrome 開啟（不要在 LINE 裡開）');
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+    await video.play();
+  } catch (e) { throw new Error('無法開啟鏡頭（' + e.name + '）。請允許使用相機；若在 LINE 裡開，請改用 Safari 或 Chrome'); }
   if (!landmarker) {
+    $('status').textContent = '載入模型…';
     const { FaceLandmarker, FilesetResolver } = await import(MP + '/vision_bundle.mjs');
     const fs = await FilesetResolver.forVisionTasks(MP + '/wasm');
     const opts = d => ({ baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true });
-    landmarker = await FaceLandmarker.createFromOptions(fs, opts('GPU')).catch(() => FaceLandmarker.createFromOptions(fs, opts('CPU')));
+    makeCPU = () => FaceLandmarker.createFromOptions(fs, opts('CPU'));
+    landmarker = await FaceLandmarker.createFromOptions(fs, opts('GPU')).catch(makeCPU);
   }
 }
 
 // 每格的特徵：眼球方向 blendshape、虹膜在眼眶內的相對位置、鼻尖位置（容許些微轉頭）
-let ema = null, lastVT = -1;
-function readFace() {
-  if (video.currentTime === lastVT) return undefined;
-  lastVT = video.currentTime;
-  const r = landmarker.detectForVideo(video, performance.now());
-  if (!r.faceLandmarks?.length) return null;
+let ema = null;
+async function detect() {
+  try { return landmarker.detectForVideo(video, performance.now()); }
+  catch (e) { // 部分手機 GPU 模式建得起來但偵測會失敗，退回 CPU 再試一次
+    if (!makeCPU) throw e;
+    landmarker = await makeCPU(); makeCPU = null;
+    return landmarker.detectForVideo(video, performance.now());
+  }
+}
+async function readFace() {
+  const r = await detect();
+  const seen = !!r.faceLandmarks?.length;
+  video.style.outline = `4px solid ${seen ? '#1a9e5a' : '#e0115f'}`; // 鏡頭小視窗：綠框＝看到臉
+  if (!seen) return null;
   const b = Object.fromEntries(r.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
   const L = r.faceLandmarks[0];
   const rel = (iris, a, c, t, d) => [(L[iris].x - L[a].x) / (L[c].x - L[a].x), (L[iris].y - L[t].y) / ((L[d].y - L[t].y) || 1e-3)];
@@ -139,12 +154,14 @@ async function calibrate() {
   for (let i = 0; i < cols * rows; i++) {
     render({ [i]: 'target' });
     const t0 = performance.now(), ss = [], bb = [];
-    while (performance.now() - t0 < 2200) {
+    // 前 0.9 秒讓眼睛移過去；至少收 1.3 秒且 8 筆，較慢的手機最多等到 6 秒
+    for (let el = 0; el < 2200 || (ss.length < 8 && el < 6000); el = performance.now() - t0) {
       await frame();
-      const s = readFace();
-      if (s && performance.now() - t0 > 900) { ss.push(s.f); bb.push(s.blink); } // 前 0.9 秒讓眼睛移過去
+      const s = await readFace();
+      $('status').textContent = s ? '看到臉 ✓' : '找不到臉';
+      if (s && el > 900) { ss.push(s.f); bb.push(s.blink); }
     }
-    if (ss.length < 5) { alertOver('看不到臉，請調整位置後重新校正'); return null; }
+    if (ss.length < 3) { alertOver('看不到臉（鏡頭小視窗是紅框）。\n請讓整張臉在鏡頭裡、光線亮一點，再點畫面關閉、按「設定」重新校正'); return null; }
     samples.push(ss); blinks.push(bb.reduce((a, v) => a + v, 0) / bb.length);
   }
   const model = train(samples);
@@ -157,7 +174,11 @@ function alertOver(msg) { $('over').hidden = false; $('over').textContent = msg;
 let running = 0;
 async function runEye(useSaved) {
   const id = ++running;
-  try { await startCamera(); } catch (e) { alertOver('無法開啟鏡頭：' + e.message); return; }
+  try { await eyeLoop(id, useSaved); }
+  catch (e) { alertOver('發生錯誤：' + (e.message || e) + '\n請截圖給我。點畫面關閉，再按「設定」重試'); }
+}
+async function eyeLoop(id, useSaved) {
+  await startCamera();
   try { await navigator.wakeLock?.request('screen'); } catch {}
   const model = (useSaved && store.get('model.' + cfg.grid)) || await calibrate();
   if (!model || id !== running) return;
@@ -166,8 +187,7 @@ async function runEye(useSaved) {
   let closedSince = 0, toggled = false;
   while (id === running) {
     await frame();
-    const t = performance.now(), s = readFace();
-    if (s === undefined) continue;
+    const t = performance.now(), s = await readFace();
     if (!s) { $('status').textContent = '找不到臉'; tick(-1, t); continue; }
     if (!paused) $('status').textContent = '使用中';
     if (s.blink > model.blinkThr) {
