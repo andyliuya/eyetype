@@ -2,7 +2,7 @@ import { zhuyinNext, candidates, layout, classify, train } from './logic.js';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-const DEFAULT_PHRASES = '是\n不是\n我要喝水\n我會痛\n幫我翻身\n我要上廁所\n太熱了\n太冷了\n我想休息\n請叫護理師\n謝謝\n我愛你';
+const DEFAULT_PHRASES = '是\n不是\n我會痛\n幫我翻身\n太熱了\n太冷了\n我好累\n我很好\n不要擔心\n我想回家\n我想你們\n謝謝\n我愛你';
 
 const $ = id => document.getElementById(id);
 const store = {
