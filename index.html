@@ -40,6 +40,9 @@ dialog select,dialog input[type=range]{width:100%;min-height:44px}
 small{opacity:.7;display:block}
 #dbgOut{position:fixed;left:0;right:0;bottom:0;margin:0;padding:6px 8px;font:12px/1.35 ui-monospace,monospace;background:#000c;color:#9f9;white-space:pre-wrap;pointer-events:none;z-index:8}
 #dbgOut[hidden]{display:none}
+#gaze{position:fixed;left:-18px;top:-18px;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--hot) 55%,transparent);border:3px solid #fff;box-shadow:0 0 0 2px var(--hot);pointer-events:none;z-index:5}
+@media(prefers-reduced-motion:no-preference){#gaze{transition:transform .12s linear}}
+#gaze[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -52,6 +55,7 @@ small{opacity:.7;display:block}
 <main id="grid"></main>
 <div id="over" hidden></div>
 <div id="big" hidden></div>
+<div id="gaze" hidden></div>
 
 <dialog id="settings">
   <h2 style="margin-top:0">眼動打字</h2>
@@ -65,6 +69,7 @@ small{opacity:.7;display:block}
   </select>
   <label for="dwell">停留多久算選中：<span id="dwellVal"></span> 秒</label>
   <input id="dwell" type="range" min="0.6" max="3" step="0.1">
+  <label style="font-weight:400"><input type="checkbox" id="dot"> 顯示眼睛位置（紅點即時跟著眼睛移動）</label>
   <details style="margin-top:12px">
     <summary>進階（測試用）</summary>
     <label style="font-weight:400"><input type="checkbox" id="debug"> 顯示偵錯數值（有問題時打勾、截圖給開發者）</label>
@@ -80,6 +85,6 @@ small{opacity:.7;display:block}
 </dialog>
 
 <pre id="dbgOut" hidden></pre>
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>

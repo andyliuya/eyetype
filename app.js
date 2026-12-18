@@ -1,9 +1,9 @@
-import { zhuyinNext, candidates, layout, classify, dists, train, separation } from './logic.js?v=6';
+import { zhuyinNext, candidates, layout, classify, dists, train, separation, gazePoint } from './logic.js?v=7';
 
 // LINE 內建瀏覽器不能用鏡頭：加這個參數 LINE 會改用手機預設瀏覽器開
 if (/ Line\//i.test(navigator.userAgent) && !location.search.includes('openExternalBrowser')) location.replace(location.pathname + '?openExternalBrowser=1');
 
-const VERSION = 6; // 改版時連同 index.html 的 ?v= 一起加，手機才不會用到快取的舊檔
+const VERSION = 7; // 改版時連同 index.html 的 ?v= 一起加，手機才不會用到快取的舊檔
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task';
 
@@ -12,7 +12,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('eyetype.' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('eyetype.' + k, JSON.stringify(v)); } catch {} },
 };
-const cfg = Object.assign({ grid: innerWidth > 700 ? '3x2' : '2x2', dwell: 1.5, debug: false, cpu: false }, store.get('cfg', {}));
+const cfg = Object.assign({ grid: innerWidth > 700 ? '3x2' : '2x2', dwell: 1.5, debug: false, cpu: false, dot: true }, store.get('cfg', {}));
 
 // ---- 文字與注音緩衝 ----
 let text = store.get('text', ''), buf = '';
@@ -87,6 +87,15 @@ function tick(z, t) {
   const p = cells[z] ? Math.min(acc / (cfg.dwell * 1000), 1) : 0;
   [...$('grid').children].forEach((el, i) => { el.classList.toggle('on', i === z); el.style.setProperty('--p', i === z ? p : 0); });
   if (p >= 1) { select(z); acc = 0; cool = t + 700; }
+}
+// 紅點：即時顯示程式認為眼睛在看哪裡（d＝跟每格的距離；null＝隱藏）
+function showDot(d) {
+  const el = $('gaze');
+  if (!d || !cfg.dot || !d.every(Number.isFinite)) { el.hidden = true; return; }
+  const pts = [...$('grid').children].map(c => { const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  const p = gazePoint(d, pts.slice(0, d.length));
+  el.hidden = false;
+  el.style.transform = `translate(${p.x}px,${p.y}px)`;
 }
 function setPaused(v) {
   paused = v;
@@ -233,15 +242,15 @@ async function eyeLoop(id, useSaved) {
   while (id === running) {
     await frame();
     const t = performance.now(), s = await readFace();
-    if (!s) { $('status').textContent = '找不到臉'; tick(-1, t); continue; }
+    if (!s) { $('status').textContent = '找不到臉'; showDot(null); tick(-1, t); continue; }
     if (!paused) $('status').textContent = '使用中';
     if (s.blink > model.blinkThr) {
       closedSince ||= t;
       if (!toggled && t - closedSince > 2000) { setPaused(!paused); toggled = true; }
-      tick(-1, t); continue;
+      showDot(null); tick(-1, t); continue;
     }
     closedSince = 0; toggled = false;
-    dbg.d = dists(s.f, model); dbg.z = classify(s.f, model);
+    dbg.d = dists(s.f, model); dbg.z = classify(s.f, model); showDot(dbg.d);
     tick(dbg.z, t);
   }
 }
@@ -264,7 +273,7 @@ $('grid').addEventListener('click', e => { const i = zoneAt(e); if (i >= 0 && ru
 const dlg = $('settings');
 function openSettings() {
   $('gridSel').value = cfg.grid; $('dwell').value = cfg.dwell; $('dwellVal').textContent = cfg.dwell;
-  $('debug').checked = cfg.debug; $('cpu').checked = cfg.cpu; $('ver').textContent = '版本 ' + VERSION;
+  $('debug').checked = cfg.debug; $('cpu').checked = cfg.cpu; $('dot').checked = cfg.dot; $('ver').textContent = '版本 ' + VERSION;
   $('goSaved').disabled = !store.get('model2.' + cfg.grid);
   dlg.showModal();
 }
@@ -273,7 +282,7 @@ $('gridSel').onchange = e => { $('goSaved').disabled = !store.get('model2.' + e.
 function applySettings() {
   cfg.grid = $('gridSel').value; cfg.dwell = +$('dwell').value; cfg.debug = $('debug').checked;
   if (cfg.cpu !== $('cpu').checked) { landmarker?.close(); landmarker = null; } // 換運算方式要重建模型
-  cfg.cpu = $('cpu').checked;
+  cfg.cpu = $('cpu').checked; cfg.dot = $('dot').checked;
   store.set('cfg', cfg);
   if (!cfg.debug) $('dbgOut').hidden = true;
   [cols, rows] = cfg.grid.split('x').map(Number);
@@ -282,7 +291,7 @@ function applySettings() {
 $('goEye').onclick = () => { applySettings(); runEye(false); };
 $('goSaved').onclick = () => { applySettings(); runEye(true); };
 $('goTouch').onclick = () => { applySettings(); runTouch(); };
-$('setBtn').onclick = () => { running++; openSettings(); };
+$('setBtn').onclick = () => { running++; showDot(null); openSettings(); };
 
 [cols, rows] = cfg.grid.split('x').map(Number);
 showText(); render(); openSettings();

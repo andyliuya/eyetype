@@ -74,6 +74,13 @@ export function train(samples, again = null) {
   return { centers, scale, within };
 }
 
+// 即時眼動位置（紅點）：依跟每格的距離加權平均各格中心點；越近權重越大，不確定時就落在格子之間
+export function gazePoint(d, pts) {
+  const m = Math.min(...d), w = d.map(v => Math.exp(-(v - m) / 2));
+  const s = w.reduce((a, v) => a + v, 0);
+  return { x: pts.reduce((a, p, k) => a + p.x * w[k], 0) / s, y: pts.reduce((a, p, k) => a + p.y * w[k], 0) / s };
+}
+
 // 每兩格分不分得開：中心差距 ÷ 校正時的抖動量（只有雜訊時約 1，眼睛真的有轉會遠大於 2）
 export function separation(model, cols) {
   const out = [];

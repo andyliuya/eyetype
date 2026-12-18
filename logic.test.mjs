@@ -1,7 +1,7 @@
 // node logic.test.mjs
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { zhuyinNext, candidates, layout, classify, train, separation } from './logic.js';
+import { zhuyinNext, candidates, layout, classify, train, separation, gazePoint } from './logic.js';
 
 const dict = JSON.parse(readFileSync(new URL('./dict.json', import.meta.url)));
 const keys = Object.keys(dict).filter(k => k !== '_r');
@@ -54,3 +54,10 @@ const frozen = train([[[0.3, 0.3], [0.3, 0.3]], [[0.3, 0.3], [0.3, 0.3]], [[0.3,
 assert.strictEqual(classify([0.3, 0.3], frozen), -1);
 assert.strictEqual(classify([0.5, 0.1], frozen), -1);
 console.log('ok');
+
+// 紅點：距離一樣 → 在正中間；明顯靠近某格 → 幾乎在那格中心
+const pts = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 100 }, { x: 100, y: 100 }];
+assert.deepStrictEqual(gazePoint([3, 3, 3, 3], pts), { x: 50, y: 50 });
+const p = gazePoint([0.5, 20, 20, 30], pts);
+assert.ok(p.x < 1 && p.y < 1);
+console.log('ok 紅點');
