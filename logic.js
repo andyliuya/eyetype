@@ -36,7 +36,11 @@ export function layout(items, n, back) {
   while (cells.length < n) cells.push(null); // 空格＝讓眼睛休息的地方
   return cells;
 }
-const preview = g => g.slice(0, 6).map(x => x.label).join(' ') + (g.length > 6 ? ' …' : '');
+// 單字（注音、候選字）像注音板一樣全部列出；長的（常用語）只列前幾個
+const preview = g => {
+  const n = g.every(x => x.label.length <= 2) ? 24 : 4;
+  return g.slice(0, n).map(x => x.label).join(' ') + (g.length > n ? ' …' : '');
+};
 
 // 校正後的最近中心分類；兩個最近中心距離太接近就回 -1（不確定，不累計停留）
 export function classify(f, model) {

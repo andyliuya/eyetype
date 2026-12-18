@@ -23,6 +23,9 @@ main{flex:1;display:grid;gap:8px;padding:8px}
 .cell.on{border-color:var(--acc)}
 .cell::before{content:"";position:absolute;inset:0;background:var(--acc);opacity:.28;transform-origin:left;transform:scaleX(var(--p))}
 .cell.grp{font-size:clamp(18px,3.6vw,34px);letter-spacing:.05em}
+.cell.zy{font-size:clamp(30px,6.5vw,64px);line-height:1.25;letter-spacing:0;word-spacing:.15em}
+#big{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;text-align:center;padding:4vw;background:var(--bg);font-size:clamp(48px,12vw,160px);font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+#big[hidden]{display:none}
 .cell.back{font-size:clamp(18px,3.6vw,30px);opacity:.75}
 .cell.target::after{content:"";width:46px;height:46px;border-radius:50%;background:var(--hot);box-shadow:0 0 0 12px color-mix(in srgb,var(--hot) 30%,transparent)}
 @media(prefers-reduced-motion:no-preference){.cell.target::after{animation:pulse 1s infinite alternate}}
@@ -46,6 +49,7 @@ small{opacity:.7;display:block}
 </header>
 <main id="grid"></main>
 <div id="over" hidden></div>
+<div id="big" hidden></div>
 
 <dialog id="settings">
   <h2 style="margin-top:0">眼動打字</h2>

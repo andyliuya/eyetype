@@ -16,8 +16,15 @@ let text = store.get('text', ''), buf = '';
 const dict = await (await fetch('dict.json')).json();
 const keys = Object.keys(dict).filter(k => k !== '_r');
 const showText = () => { $('out').textContent = text; $('buf').textContent = buf; store.set('text', text); };
-const speak = s => { if (!s) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(s); u.lang = 'zh-TW'; speechSynthesis.speak(u); };
 const append = s => { text += s; showText(); };
+// 加護病房不出聲：改成全螢幕大字給旁人看，點一下或 10 秒後收起
+let bigTimer;
+const showBig = s => {
+  if (!s) return;
+  $('big').textContent = s; $('big').hidden = false;
+  clearTimeout(bigTimer); bigTimer = setTimeout(() => { $('big').hidden = true; }, 10000);
+};
+$('big').onclick = () => { $('big').hidden = true; };
 
 // ---- 選單樹 ----
 const BACK = { label: '↩ 返回', back: true };
@@ -33,9 +40,9 @@ function root() {
     ];
   }
   return [
-    { label: '常用語', items: cfg.phrases.split('\n').map(s => s.trim()).filter(Boolean).map(p => act(p, () => { append(p); speak(p); })) },
+    { label: '常用語', items: cfg.phrases.split('\n').map(s => s.trim()).filter(Boolean).map(p => act(p, () => { append(p); showBig(p); })) },
     { label: '注音', items: zhuyinNext(keys, '').map(z => act(z, () => { buf = z; })) },
-    act('🔊 朗讀', () => speak(text)),
+    act('放大給人看', () => showBig(text)),
     { label: '更多', items: [
       act('⌫ 刪一字', () => { text = [...text].slice(0, -1).join(''); }),
       act('，', () => append('，')), act('。', () => append('。')), act('？', () => append('？')),
@@ -54,7 +61,9 @@ function render(extraClass = {}) {
   const g = $('grid');
   g.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`;
   g.style.gridTemplateRows = `repeat(${rows},minmax(0,1fr))`;
-  g.innerHTML = cells.map((c, i) => `<div class="cell ${!c ? 'empty' : c.back ? 'back' : c.items ? 'grp' : ''} ${extraClass[i] || ''}" data-i="${i}"></div>`).join('');
+  // zy：注音／單字用注音板式的大字
+  const short = c => (c.items || [c]).every(x => x.label.length <= 2);
+  g.innerHTML = cells.map((c, i) => `<div class="cell ${!c ? 'empty' : c.back ? 'back' : short(c) ? 'zy' : c.items ? 'grp' : ''} ${extraClass[i] || ''}" data-i="${i}"></div>`).join('');
   [...g.children].forEach((el, i) => { el.textContent = cells[i]?.label ?? ''; });
 }
 function select(i) {
@@ -82,7 +91,6 @@ function setPaused(v) {
   $('over').hidden = !v;
   $('over').textContent = '已暫停\n閉眼 2 秒繼續（或點這裡）';
   $('status').textContent = v ? '暫停' : '使用中';
-  speak(v ? '暫停' : '繼續');
 }
 $('over').onclick = () => setPaused(false);
 
@@ -126,7 +134,6 @@ async function calibrate() {
   const samples = [], blinks = [];
   $('over').hidden = false;
   $('over').textContent = '校正：請盯著出現的紅點，不用動頭';
-  speak('請盯著紅點');
   await new Promise(r => setTimeout(r, 2500));
   $('over').hidden = true;
   for (let i = 0; i < cols * rows; i++) {
@@ -143,10 +150,9 @@ async function calibrate() {
   const model = train(samples);
   model.blinkThr = Math.min(0.92, Math.max(...blinks) + 0.25); // 往下看時眼皮也會垂，閉眼門檻要高於校正時最大值
   store.set('model.' + cfg.grid, model);
-  speak('校正完成');
   return model;
 }
-function alertOver(msg) { $('over').hidden = false; $('over').textContent = msg; $('status').textContent = '有問題'; speak(msg); }
+function alertOver(msg) { $('over').hidden = false; $('over').textContent = msg; $('status').textContent = '有問題'; }
 
 let running = 0;
 async function runEye(useSaved) {
