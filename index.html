@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>眼動打字</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#14161a);--ink:light-dark(#1b1c1f,#f2efe8);--cell:light-dark(#fff,#23262d);--line:light-dark(#d8d2c4,#3a3e47);--acc:#0d7680;--hot:#e0115f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.4 "Noto Sans TC",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+header{display:flex;gap:10px;align-items:center;padding:8px 10px;border-bottom:2px solid var(--line)}
+#text{flex:1;font-size:clamp(22px,4.5vw,40px);min-height:1.4em;overflow-wrap:anywhere;max-height:3em;overflow-y:auto}
+#buf{color:var(--hot);border-bottom:3px solid var(--hot)}
+#cam{width:72px;height:54px;object-fit:cover;transform:scaleX(-1);border-radius:6px;background:#000}
+#status{font-size:14px;width:5.5em;text-align:center}
+button,select,input,textarea{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 14px;border-radius:8px;border:2px solid var(--line);background:var(--cell);color:var(--ink)}
+button.main{background:var(--acc);color:#fff;border-color:var(--acc)}
+main{flex:1;display:grid;gap:8px;padding:8px}
+.cell{position:relative;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;border-radius:14px;background:var(--cell);border:3px solid var(--line);font-size:clamp(22px,5vw,48px);overflow:hidden;--p:0}
+.cell.empty{background:transparent;border-style:dashed;opacity:.35}
+.cell.on{border-color:var(--acc)}
+.cell::before{content:"";position:absolute;inset:0;background:var(--acc);opacity:.28;transform-origin:left;transform:scaleX(var(--p))}
+.cell.grp{font-size:clamp(18px,3.6vw,34px);letter-spacing:.05em}
+.cell.back{font-size:clamp(18px,3.6vw,30px);opacity:.75}
+.cell.target::after{content:"";width:46px;height:46px;border-radius:50%;background:var(--hot);box-shadow:0 0 0 12px color-mix(in srgb,var(--hot) 30%,transparent)}
+@media(prefers-reduced-motion:no-preference){.cell.target::after{animation:pulse 1s infinite alternate}}
+@keyframes pulse{to{transform:scale(.6)}}
+#over{white-space:pre-line;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:clamp(24px,5vw,44px);background:color-mix(in srgb,var(--bg) 85%,transparent);text-align:center;padding:20px}
+#over[hidden]{display:none}
+dialog{border:0;border-radius:14px;padding:20px;width:min(560px,94vw);background:var(--bg);color:var(--ink)}
+dialog label{display:block;margin:12px 0 4px;font-weight:600}
+dialog textarea{width:100%;height:9em}
+dialog select,dialog input[type=range]{width:100%;min-height:44px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+small{opacity:.7;display:block}
+</style>
+</head>
+<body>
+<header>
+  <div id="text"><span id="out"></span><span id="buf"></span></div>
+  <video id="cam" autoplay playsinline muted></video>
+  <span id="status">未啟動</span>
+  <button id="setBtn">設定</button>
+</header>
+<main id="grid"></main>
+<div id="over" hidden></div>
+
+<dialog id="settings">
+  <h2 style="margin-top:0">眼動打字</h2>
+  <small>把手機或平板固定在病人正前方約 40–60 公分、臉在畫面中、光線充足。選字方式：眼睛看著某一格停住，格子填滿就選中。閉眼 2 秒可暫停／繼續。</small>
+  <label for="gridSel">格數</label>
+  <select id="gridSel">
+    <option value="2x2">2 × 2（手機，最穩）</option>
+    <option value="3x2">3 × 2（平板）</option>
+    <option value="3x3">3 × 3（大平板、眼睛控制好的人）</option>
+  </select>
+  <label for="dwell">停留多久算選中：<span id="dwellVal"></span> 秒</label>
+  <input id="dwell" type="range" min="0.6" max="3" step="0.1">
+  <label for="phrases">常用語（一行一句）</label>
+  <textarea id="phrases"></textarea>
+  <div class="row">
+    <button class="main" id="goEye">開始（眼動，先校正）</button>
+    <button id="goSaved">用上次的校正</button>
+    <button id="goTouch">觸控／滑鼠模式</button>
+  </div>
+  <small style="margin-top:10px">觸控模式給照護者試用：手指或滑鼠停在格子上也會填滿，或直接點。</small>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
