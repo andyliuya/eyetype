@@ -42,24 +42,46 @@ const preview = g => {
   return g.slice(0, n).map(x => x.label).join(' ') + (g.length > n ? ' …' : '');
 };
 
+export const dists = (f, model) => model.centers.map(c => c.reduce((s, v, i) => s + ((f[i] - v) * model.scale[i]) ** 2, 0));
+
 // 校正後的最近中心分類；兩個最近中心距離太接近就回 -1（不確定，不累計停留）
+// 數值壞掉（NaN）一律回 -1：排序遇到 NaN 會原地不動，結果永遠是第 0 格（左上角）
 export function classify(f, model) {
-  const d = model.centers.map(c => c.reduce((s, v, i) => s + ((f[i] - v) * model.scale[i]) ** 2, 0));
+  const d = dists(f, model);
+  if (!d.every(Number.isFinite)) return -1;
   const idx = [...d.keys()].sort((a, b) => d[a] - d[b]);
-  if (idx.length > 1 && Math.sqrt(d[idx[0]] / d[idx[1]]) > 0.85) return -1;
+  if (idx.length > 1 && d[idx[0]] >= 0.85 ** 2 * d[idx[1]]) return -1; // 用乘法：兩個都是 0 時也算不確定
   return idx[0];
 }
 
 // 由每格的樣本算中心與各特徵的權重。
 // 只用類內標準差當權重時，校正那 1 秒剛好很穩的特徵會被過度信任，之後一飄就主導判斷；
 // 所以加上「格與格之間距離的一半」當下限：一個特徵最多被信任到半格的精度。
-export function train(samples) {
+// again：校正最後再看一次第 0 格的樣本。前後兩次的差距＝這段時間的漂移（追蹤器收斂、頭或手機慢慢移動），
+// 跟格內抖動合起來當雜訊，才不會把漂移誤當成「眼睛有轉、分得開」。
+export function train(samples, again = null) {
   const dim = samples[0][0].length, mean = a => a.reduce((s, v) => s + v, 0) / a.length;
   const centers = samples.map(ss => [...Array(dim).keys()].map(i => mean(ss.map(s => s[i]))));
-  const scale = [...Array(dim).keys()].map(i => {
-    const within = mean(samples.flatMap((ss, z) => ss.map(s => (s[i] - centers[z][i]) ** 2)));
-    const c = centers.map(x => x[i]), between = mean(c.map(v => (v - mean(c)) ** 2));
-    return 1 / (Math.sqrt(within + between / 4) + 1e-3);
+  const within = [...Array(dim).keys()].map(i => {
+    const w2 = mean(samples.flatMap((ss, z) => ss.map(s => (s[i] - centers[z][i]) ** 2)));
+    const rep = again ? mean(again.map(s => s[i])) - centers[0][i] : 0;
+    return Math.sqrt(w2 + rep ** 2);
   });
-  return { centers, scale };
+  const scale = within.map((w, i) => {
+    const c = centers.map(x => x[i]), between = mean(c.map(v => (v - mean(c)) ** 2));
+    return 1 / (Math.sqrt(w ** 2 + between / 4) + 1e-3);
+  });
+  return { centers, scale, within };
+}
+
+// 每兩格分不分得開：中心差距 ÷ 校正時的抖動量（只有雜訊時約 1，眼睛真的有轉會遠大於 2）
+export function separation(model, cols) {
+  const out = [];
+  model.centers.forEach((a, i) => model.centers.forEach((b, j) => {
+    if (j <= i) return;
+    const d = Math.sqrt(a.reduce((s, v, k) => s + ((v - b[k]) / Math.max(model.within[k], 1e-4)) ** 2, 0));
+    const dir = Math.floor(i / cols) === Math.floor(j / cols) ? '左右' : i % cols === j % cols ? '上下' : '斜對角';
+    out.push({ i, j, d, dir });
+  }));
+  return out;
 }

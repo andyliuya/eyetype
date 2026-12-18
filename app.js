@@ -1,22 +1,22 @@
-import { zhuyinNext, candidates, layout, classify, train } from './logic.js';
+import { zhuyinNext, candidates, layout, classify, dists, train, separation } from './logic.js?v=6';
 
 // LINE 內建瀏覽器不能用鏡頭：加這個參數 LINE 會改用手機預設瀏覽器開
 if (/ Line\//i.test(navigator.userAgent) && !location.search.includes('openExternalBrowser')) location.replace(location.pathname + '?openExternalBrowser=1');
 
-const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0';
-const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
-const DEFAULT_PHRASES = '是\n不是\n我會痛\n幫我翻身\n太熱了\n太冷了\n我好累\n我很好\n不要擔心\n我想回家\n我想你們\n謝謝\n我愛你';
+const VERSION = 6; // 改版時連同 index.html 的 ?v= 一起加，手機才不會用到快取的舊檔
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task';
 
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('eyetype.' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('eyetype.' + k, JSON.stringify(v)); } catch {} },
 };
-const cfg = Object.assign({ grid: innerWidth > 700 ? '3x2' : '2x2', dwell: 1.5, phrases: DEFAULT_PHRASES }, store.get('cfg', {}));
+const cfg = Object.assign({ grid: innerWidth > 700 ? '3x2' : '2x2', dwell: 1.5, debug: false, cpu: false }, store.get('cfg', {}));
 
 // ---- 文字與注音緩衝 ----
 let text = store.get('text', ''), buf = '';
-const dict = await (await fetch('dict.json')).json();
+const dict = await (await fetch('dict.json?v=' + VERSION)).json();
 const keys = Object.keys(dict).filter(k => k !== '_r');
 const showText = () => { $('out').textContent = text; $('buf').textContent = buf; store.set('text', text); };
 const append = s => { text += s; showText(); };
@@ -32,22 +32,21 @@ $('big').onclick = () => { $('big').hidden = true; };
 // ---- 選單樹 ----
 const BACK = { label: '↩ 返回', back: true };
 const act = (label, fn) => ({ label, fn });
+// 首頁直接是注音板：注音分到 n-1 格，最後一格是「更多」；打了注音後：選字＋下一個注音＋退一格
+const spread = (items, k) => layout(items, k, null).filter(Boolean);
 function root() {
+  const n = cols * rows;
   if (buf) {
-    const next = zhuyinNext(keys, buf), cand = candidates(dict, dict._r, buf);
-    return [
-      cand.length ? { label: '選字：' + cand.slice(0, 4).join(''), items: cand.map(c => act(c, () => { append(c); buf = ''; })) } : null,
-      next.length ? { label: '下一個注音', items: next.map(z => act(z, () => { buf += z; })) } : null,
-      act('⌫ 退一格', () => { buf = buf.slice(0, -1); }),
-      act('✕ 取消注音', () => { buf = ''; }),
-    ];
+    const next = zhuyinNext(keys, buf).map(z => act(z, () => { buf += z; }));
+    const cand = candidates(dict, dict._r, buf);
+    const pick = cand.length ? [{ label: '選字：' + cand.slice(0, 4).join(''), items: cand.map(c => act(c, () => { append(c); buf = ''; })) }] : [];
+    return [...pick, ...spread(next, n - 1 - pick.length), act('⌫ 退一格', () => { buf = buf.slice(0, -1); })];
   }
   return [
-    { label: '常用語', items: cfg.phrases.split('\n').map(s => s.trim()).filter(Boolean).map(p => act(p, () => { append(p); showBig(p); })) },
-    { label: '注音', items: zhuyinNext(keys, '').map(z => act(z, () => { buf = z; })) },
-    act('放大給人看', () => showBig(text)),
+    ...spread(zhuyinNext(keys, '').map(z => act(z, () => { buf = z; })), n - 1),
     { label: '更多', items: [
       act('⌫ 刪一字', () => { text = [...text].slice(0, -1).join(''); }),
+      act('放大給人看', () => showBig(text)),
       act('，', () => append('，')), act('。', () => append('。')), act('？', () => append('？')),
       act('空格', () => append(' ')),
       act('清除全部', () => { text = ''; }),
@@ -98,7 +97,7 @@ function setPaused(v) {
 $('over').onclick = () => setPaused(false);
 
 // ---- 眼動 ----
-let landmarker, makeCPU, video = $('cam');
+let landmarker, makeCPU, delegate = '', video = $('cam');
 async function startCamera() {
   $('status').textContent = '開鏡頭…';
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器不能用鏡頭，請改用 Safari 或 Chrome 開啟（不要在 LINE 裡開）');
@@ -111,12 +110,28 @@ async function startCamera() {
     const { FaceLandmarker, FilesetResolver } = await import(MP + '/vision_bundle.mjs');
     const fs = await FilesetResolver.forVisionTasks(MP + '/wasm');
     const opts = d => ({ baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true });
-    makeCPU = () => FaceLandmarker.createFromOptions(fs, opts('CPU'));
-    landmarker = await FaceLandmarker.createFromOptions(fs, opts('GPU')).catch(makeCPU);
+    makeCPU = async () => { delegate = 'CPU'; return FaceLandmarker.createFromOptions(fs, opts('CPU')); };
+    delegate = 'GPU';
+    landmarker = cfg.cpu ? await makeCPU() : await FaceLandmarker.createFromOptions(fs, opts('GPU')).catch(makeCPU);
   }
 }
 
-// 每格的特徵：眼球方向 blendshape、虹膜在眼眶內的相對位置、鼻尖位置（容許些微轉頭）
+// ---- 偵錯數值（設定裡打勾才顯示），給手機實測截圖用 ----
+const dbg = { n: 0, fps: 0, t: 0, same: 0, prev: '', f: null, d: null, z: null, model: null };
+function showDbg() {
+  if (!cfg.debug) { $('dbgOut').hidden = true; return; }
+  const now = performance.now();
+  if (now - dbg.t < 250) return;
+  if (now - dbg.t > 1000) { dbg.fps = dbg.n; dbg.n = 0; }
+  dbg.t = now;
+  const r = a => a ? a.map(v => Number.isFinite(v) ? v.toFixed(2) : String(v)).join(' ') : '-';
+  $('dbgOut').hidden = false;
+  $('dbgOut').textContent = `v${VERSION} ${delegate} ${dbg.fps}fps 影片t=${video.currentTime.toFixed(1)} 連續相同=${dbg.same}\n`
+    + `特徵 ${r(dbg.f)}\n距離 ${r(dbg.d)} → 第${dbg.z}格`
+    + (dbg.model ? '\n' + dbg.model.centers.map((c, i) => `中心${i} ${r(c)}`).join('\n') + `\n權重 ${r(dbg.model.scale)}\n分離度 ${dbg.model.sep || ""}` : '');
+}
+
+// 每格的特徵：眼球方向 blendshape、虹膜在眼眶內的相對位置
 let ema = null;
 async function detect() {
   try { return landmarker.detectForVideo(video, performance.now()); }
@@ -128,9 +143,10 @@ async function detect() {
 }
 async function readFace() {
   const r = await detect();
+  dbg.n++;
   const seen = !!r.faceLandmarks?.length;
   video.style.outline = `4px solid ${seen ? '#1a9e5a' : '#e0115f'}`; // 鏡頭小視窗：綠框＝看到臉
-  if (!seen) return null;
+  if (!seen) { showDbg(); return null; }
   const b = Object.fromEntries(r.faceBlendshapes[0].categories.map(c => [c.categoryName, c.score]));
   const L = r.faceLandmarks[0];
   const rel = (iris, a, c, t, d) => [(L[iris].x - L[a].x) / (L[c].x - L[a].x), (L[iris].y - L[t].y) / ((L[d].y - L[t].y) || 1e-3)];
@@ -140,7 +156,11 @@ async function readFace() {
     b.eyeLookInRight - b.eyeLookOutRight, b.eyeLookUpRight - b.eyeLookDownRight,
     ...rel(468, 33, 133, 159, 145), ...rel(473, 362, 263, 386, 374),
   ];
+  if (!f.every(Number.isFinite)) { showDbg(); return null; } // 數值壞掉當成沒看到臉，不能拿去分類
+  const key = f.join();
+  dbg.same = key === dbg.prev ? dbg.same + 1 : 0; dbg.prev = key; // 一直完全相同＝鏡頭畫面沒在更新
   ema = ema ? ema.map((v, i) => v * 0.7 + f[i] * 0.3) : f;
+  dbg.f = ema; showDbg();
   return { raw: f, f: ema, blink: (b.eyeBlinkLeft + b.eyeBlinkRight) / 2 };
 }
 const frame = () => new Promise(r => requestAnimationFrame(r));
@@ -149,24 +169,47 @@ async function calibrate() {
   stack = []; render();
   const samples = [], blinks = [];
   $('over').hidden = false;
-  $('over').textContent = '校正：請盯著出現的紅點，不用動頭';
-  await new Promise(r => setTimeout(r, 2500));
+  $('over').textContent = '校正：請盯著出現的紅點，頭不要動、只轉眼睛';
+  // 提示期間先跑偵測：追蹤剛啟動時數值會慢慢收斂，不先暖機的話第一格（左上角）的資料會是歪的
+  for (const t0 = performance.now(); performance.now() - t0 < 2500;) { await frame(); await readFace(); }
   $('over').hidden = true;
-  for (let i = 0; i < cols * rows; i++) {
+  // 收一格的樣本：前 0.9 秒讓眼睛移過去；至少收 1.3 秒且 8 筆，較慢的手機最多等到 6 秒
+  async function collect(i) {
     render({ [i]: 'target' });
     const t0 = performance.now(), ss = [], bb = [];
-    // 前 0.9 秒讓眼睛移過去；至少收 1.3 秒且 8 筆，較慢的手機最多等到 6 秒
     for (let el = 0; el < 2200 || (ss.length < 8 && el < 6000); el = performance.now() - t0) {
       await frame();
       const s = await readFace();
       $('status').textContent = s ? '看到臉 ✓' : '找不到臉';
       if (s && el > 900) { ss.push(s.raw); bb.push(s.blink); } // 用未平滑的值，避免上一格的殘影混進來
     }
-    if (ss.length < 3) { alertOver('看不到臉（鏡頭小視窗是紅框）。\n請讓整張臉在鏡頭裡、光線亮一點，再點畫面關閉、按「設定」重新校正'); return null; }
-    samples.push(ss); blinks.push(bb.reduce((a, v) => a + v, 0) / bb.length);
+    if (ss.length < 3) throw new Error('noface');
+    blinks.push(bb.reduce((a, v) => a + v, 0) / bb.length);
+    return ss;
   }
-  const model = train(samples);
+  let again;
+  try {
+    for (let i = 0; i < cols * rows; i++) samples.push(await collect(i));
+    again = await collect(0); // 最後回看第一格，量這段時間的漂移
+  } catch (e) {
+    if (e.message !== 'noface') throw e;
+    alertOver('看不到臉（鏡頭小視窗是紅框）。\n請讓整張臉在鏡頭裡、光線亮一點，再點畫面關閉、按「設定」重新校正'); return null;
+  }
+  if (new Set(samples.flat().map(s => s.join())).size < 3) { alertOver('鏡頭畫面沒有更新（偵測結果一直一樣）。\n請到「設定」打勾「改用 CPU」再試'); return null; }
+  const model = train(samples, again);
+  if (![...model.centers.flat(), ...model.scale].every(Number.isFinite)) { alertOver('校正資料異常，請打勾「顯示偵錯數值」後重新校正並截圖給我'); return null; }
   model.blinkThr = Math.min(0.92, Math.max(...blinks) + 0.25); // 往下看時眼皮也會垂，閉眼門檻要高於校正時最大值
+  // 分不開的格子不能硬用：之前就是這樣才會一直黏在某一格（例如左上角）
+  const sep = separation(model, cols);
+  model.sep = sep.map(p => `${p.i}-${p.j}:${p.d.toFixed(1)}`).join(' ');
+  dbg.model = model; dbg.t = 0; showDbg(); // 校正一結束就刷新，截圖才看得到分離度
+  const weak =[...new Set(sep.filter(p => p.d < 2).map(p => p.dir))];
+  if (weak.length) {
+    alertOver(`校正結果：${weak.join('、')}分不開（眼睛轉動的差異太小）。\n`
+      + '請把手機架近一點（約 30 公分）、頭不要動、只轉眼睛確實看到紅點，再重新校正。'
+      + (cols * rows > 3 ? '\n還是不行的話，到「設定」把格數改成「左中右 3 格」。' : ''));
+    return null;
+  }
   store.set('model2.' + cfg.grid, model);
   return model;
 }
@@ -176,7 +219,7 @@ let running = 0;
 async function runEye(useSaved) {
   const id = ++running;
   try { await eyeLoop(id, useSaved); }
-  catch (e) { alertOver('發生錯誤：' + (e.message || e) + '\n請截圖給我。點畫面關閉，再按「設定」重試'); }
+  catch (e) { console.error(e); alertOver('發生錯誤：' + (e.message || e) + '\n請截圖給我。點畫面關閉，再按「設定」重試'); }
 }
 async function eyeLoop(id, useSaved) {
   await startCamera();
@@ -185,6 +228,7 @@ async function eyeLoop(id, useSaved) {
   if (!model || id !== running) return;
   paused = false; $('over').hidden = true; $('status').textContent = '使用中';
   stack = []; render();
+  dbg.model = model;
   let closedSince = 0, toggled = false;
   while (id === running) {
     await frame();
@@ -197,7 +241,8 @@ async function eyeLoop(id, useSaved) {
       tick(-1, t); continue;
     }
     closedSince = 0; toggled = false;
-    tick(classify(s.f, model), t);
+    dbg.d = dists(s.f, model); dbg.z = classify(s.f, model);
+    tick(dbg.z, t);
   }
 }
 
@@ -218,15 +263,19 @@ $('grid').addEventListener('click', e => { const i = zoneAt(e); if (i >= 0 && ru
 // ---- 設定 ----
 const dlg = $('settings');
 function openSettings() {
-  $('gridSel').value = cfg.grid; $('dwell').value = cfg.dwell; $('dwellVal').textContent = cfg.dwell; $('phrases').value = cfg.phrases;
+  $('gridSel').value = cfg.grid; $('dwell').value = cfg.dwell; $('dwellVal').textContent = cfg.dwell;
+  $('debug').checked = cfg.debug; $('cpu').checked = cfg.cpu; $('ver').textContent = '版本 ' + VERSION;
   $('goSaved').disabled = !store.get('model2.' + cfg.grid);
   dlg.showModal();
 }
 $('dwell').oninput = e => { $('dwellVal').textContent = e.target.value; };
 $('gridSel').onchange = e => { $('goSaved').disabled = !store.get('model2.' + e.target.value); };
 function applySettings() {
-  cfg.grid = $('gridSel').value; cfg.dwell = +$('dwell').value; cfg.phrases = $('phrases').value || DEFAULT_PHRASES;
+  cfg.grid = $('gridSel').value; cfg.dwell = +$('dwell').value; cfg.debug = $('debug').checked;
+  if (cfg.cpu !== $('cpu').checked) { landmarker?.close(); landmarker = null; } // 換運算方式要重建模型
+  cfg.cpu = $('cpu').checked;
   store.set('cfg', cfg);
+  if (!cfg.debug) $('dbgOut').hidden = true;
   [cols, rows] = cfg.grid.split('x').map(Number);
   dlg.close();
 }

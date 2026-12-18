@@ -38,6 +38,8 @@ dialog textarea{width:100%;height:9em}
 dialog select,dialog input[type=range]{width:100%;min-height:44px}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
 small{opacity:.7;display:block}
+#dbgOut{position:fixed;left:0;right:0;bottom:0;margin:0;padding:6px 8px;font:12px/1.35 ui-monospace,monospace;background:#000c;color:#9f9;white-space:pre-wrap;pointer-events:none;z-index:8}
+#dbgOut[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -53,17 +55,22 @@ small{opacity:.7;display:block}
 
 <dialog id="settings">
   <h2 style="margin-top:0">眼動打字</h2>
-  <small>把手機或平板固定在病人正前方約 40–60 公分、臉在畫面中、光線充足（自己測試時也要架好，拿在手上會晃、容易選錯）。選字方式：眼睛看著某一格停住，格子填滿就選中。閉眼 2 秒可暫停／繼續。</small>
+  <small>把手機或平板固定在病人正前方約 30–40 公分、臉在畫面中、光線充足（自己測試時也要架好，拿在手上會晃、容易選錯）。選字方式：眼睛看著某一格停住，格子填滿就選中。閉眼 2 秒可暫停／繼續。</small>
   <label for="gridSel">格數</label>
   <select id="gridSel">
-    <option value="2x2">2 × 2（手機，最穩）</option>
+    <option value="3x1">左中右 3 格（最容易分辨，但步驟較多）</option>
+    <option value="2x2">2 × 2（手機）</option>
     <option value="3x2">3 × 2（平板）</option>
     <option value="3x3">3 × 3（大平板、眼睛控制好的人）</option>
   </select>
   <label for="dwell">停留多久算選中：<span id="dwellVal"></span> 秒</label>
   <input id="dwell" type="range" min="0.6" max="3" step="0.1">
-  <label for="phrases">常用語（一行一句）</label>
-  <textarea id="phrases"></textarea>
+  <details style="margin-top:12px">
+    <summary>進階（測試用）</summary>
+    <label style="font-weight:400"><input type="checkbox" id="debug"> 顯示偵錯數值（有問題時打勾、截圖給開發者）</label>
+    <label style="font-weight:400"><input type="checkbox" id="cpu"> 改用 CPU 運算（手機偵測怪怪的時候試試）</label>
+    <small id="ver"></small>
+  </details>
   <div class="row">
     <button class="main" id="goEye">開始（眼動，先校正）</button>
     <button id="goSaved">用上次的校正</button>
@@ -72,6 +79,7 @@ small{opacity:.7;display:block}
   <small style="margin-top:10px">觸控模式給家人先試用：手指或滑鼠停在格子上也會填滿，或直接點。</small>
 </dialog>
 
-<script type="module" src="app.js"></script>
+<pre id="dbgOut" hidden></pre>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>
